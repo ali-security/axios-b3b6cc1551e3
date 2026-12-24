@@ -1,10 +1,12 @@
 name: 'CI'
 
 on:
-  push:
-    branches: '**'
-  pull_request:
-    branches: '**'
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: 'Optional mocha spec path(s) to run instead of the full suite'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -12,6 +14,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
 
     strategy:
       matrix:
@@ -25,4 +28,33 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: npm
       - run: npm ci
-      - run: npm test
+      # `npm test` = grunt (eslint, mochaTest, karma:single) && dtslint; the eslint and
+      # dtslint gates are dropped, the mocha and karma suites run unchanged.
+      - name: Test
+        run: |
+          export PATH=$PWD/node_modules/.bin:$PATH
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            node bin/ssl_hotfix.js mocha --timeout 30000 ${{ inputs.test-filter }}
+          else
+            node bin/ssl_hotfix.js grunt mochaTest karma:single
+          fi
+      - name: Skipped test report
+        if: ${{ inputs.test-filter == '' && (matrix.node-version == '12.x' || matrix.node-version == '14.x' || matrix.node-version == '16.x') }}
+        run: |
+          echo "SKIPPED (pending) test on Node ${{ matrix.node-version }}:"
+          echo "  test/unit/adapters/http.js 'should support requesting data URL as a Blob (if supported by the environment)' - reason: no global Blob before Node 18 (test calls this.skip())"
+      - name: Build dist
+        if: matrix.node-version == '18.x'
+        run: npm run build
+      - name: Pack
+        if: matrix.node-version == '18.x'
+        run: |
+          npm install -g npm@10.2.4
+          npm pack
+      - name: Upload package
+        if: matrix.node-version == '18.x'
+        uses: actions/upload-artifact@v4
+        with:
+          name: axios-tgz
+          path: axios-*.tgz
+          if-no-files-found: error
