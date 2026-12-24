@@ -142,5 +142,34 @@ describe('xsrf', function() {
         done();
       });
     });
+
+    // GHSA-xx6v-rp6x-q39c: only an explicit boolean true may bypass the same-origin guard.
+    [1, 'false', {}, []].forEach(function(value, index) {
+      it('should not set xsrf header for cross origin when withXSRFToken is a non-boolean truthy value #' + index, function(done) {
+        document.cookie = axios.defaults.xsrfCookieName + '=12345';
+
+        axios('http://example.com/', {
+          withXSRFToken: value
+        });
+
+        getAjaxRequest().then(function(request) {
+          expect(request.requestHeaders[axios.defaults.xsrfHeaderName]).toEqual(undefined);
+          done();
+        });
+      });
+    });
+
+    it('should not set xsrf header for cross origin when a withXSRFToken function returns a non-boolean truthy value', function(done) {
+      document.cookie = axios.defaults.xsrfCookieName + '=12345';
+
+      axios('http://example.com/', {
+        withXSRFToken: function() { return 1; }
+      });
+
+      getAjaxRequest().then(function(request) {
+        expect(request.requestHeaders[axios.defaults.xsrfHeaderName]).toEqual(undefined);
+        done();
+      });
+    });
   });
 });

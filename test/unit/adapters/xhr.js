@@ -268,3 +268,109 @@ describe('supports xhr adapter config handling', function () {
     });
   });
 });
+
+describe('xhr adapter withXSRFToken strict boolean check (GHSA-xx6v-rp6x-q39c)', function () {
+  var originalXMLHttpRequest;
+  var originalBtoa;
+  var originalIsStandardBrowserEnv;
+  var originalCookiesRead;
+  var sameOriginPath = require.resolve('../../../lib/helpers/isURLSameOrigin');
+  var xhrPath = require.resolve('../../../lib/adapters/xhr');
+  var crossOriginXhrAdapter;
+
+  before(function () {
+    require('../../../lib/helpers/isURLSameOrigin');
+    var sameOriginModule = require.cache[sameOriginPath];
+    var realExports = sameOriginModule.exports;
+    // Treat every request as cross-origin so only an explicit `true` may add the header.
+    sameOriginModule.exports = function isURLSameOrigin() { return false; };
+    delete require.cache[xhrPath];
+    crossOriginXhrAdapter = require('../../../lib/adapters/xhr');
+    sameOriginModule.exports = realExports;
+    delete require.cache[xhrPath];
+    require('../../../lib/adapters/xhr');
+  });
+
+  beforeEach(function () {
+    originalXMLHttpRequest = global.XMLHttpRequest;
+    originalBtoa = global.btoa;
+    originalIsStandardBrowserEnv = utils.isStandardBrowserEnv;
+    originalCookiesRead = cookies.read;
+    global.XMLHttpRequest = FakeXMLHttpRequest;
+    if (typeof global.btoa !== 'function') {
+      global.btoa = function btoa(str) {
+        return Buffer.from(str, 'binary').toString('base64');
+      };
+    }
+    utils.isStandardBrowserEnv = function isStandardBrowserEnv() {
+      return true;
+    };
+    cookies.read = function read() {
+      return '12345';
+    };
+    FakeXMLHttpRequest.last = null;
+  });
+
+  afterEach(function () {
+    if (originalXMLHttpRequest === undefined) {
+      delete global.XMLHttpRequest;
+    } else {
+      global.XMLHttpRequest = originalXMLHttpRequest;
+    }
+    if (originalBtoa === undefined) {
+      delete global.btoa;
+    } else {
+      global.btoa = originalBtoa;
+    }
+    utils.isStandardBrowserEnv = originalIsStandardBrowserEnv;
+    cookies.read = originalCookiesRead;
+    delete Object.prototype.withXSRFToken;
+  });
+
+  function xsrfHeaderFor(withXSRFToken, hasOwn) {
+    var extra = {
+      url: 'http://example.com/',
+      xsrfCookieName: 'XSRF-TOKEN',
+      xsrfHeaderName: 'X-XSRF-TOKEN'
+    };
+    if (hasOwn) {
+      extra.withXSRFToken = withXSRFToken;
+    }
+    return crossOriginXhrAdapter(requestConfig(extra)).then(function () {
+      return FakeXMLHttpRequest.last.requestHeaders['X-XSRF-TOKEN'];
+    });
+  }
+
+  it('should set the xsrf header cross-origin when withXSRFToken === true', function () {
+    return xsrfHeaderFor(true, true).then(function (header) {
+      assert.strictEqual(header, '12345');
+    });
+  });
+
+  it('should set the xsrf header cross-origin when a withXSRFToken function returns true', function () {
+    return xsrfHeaderFor(function () { return true; }, true).then(function (header) {
+      assert.strictEqual(header, '12345');
+    });
+  });
+
+  [1, 'false', 'true', {}, [], function () { return 1; }].forEach(function (value) {
+    it('should not set the xsrf header cross-origin for non-boolean truthy withXSRFToken ' + String(value), function () {
+      return xsrfHeaderFor(value, true).then(function (header) {
+        assert.strictEqual(header, undefined);
+      });
+    });
+  });
+
+  it('should not set the xsrf header cross-origin when withXSRFToken is unset', function () {
+    return xsrfHeaderFor(undefined, false).then(function (header) {
+      assert.strictEqual(header, undefined);
+    });
+  });
+
+  it('should not set the xsrf header cross-origin for a withXSRFToken inherited from Object.prototype', function () {
+    Object.prototype.withXSRFToken = true;
+    return xsrfHeaderFor(undefined, false).then(function (header) {
+      assert.strictEqual(header, undefined);
+    });
+  });
+});
